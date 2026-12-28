@@ -281,6 +281,9 @@ class Learning(Case):
         self.run_pace("estimate", 1, 2, 3, "--part")
         self.assertFalse((self.home / "estimates.jsonl").exists())
 
+    def test_first_ranges_are_widened(self):
+        self.assertIn("about 10 min, likely 4 min to 24 min", self.run_pace("estimate", 5, 10, 20))
+
     def test_correction_starts_at_ten(self):
         self.seed(9)
         self.assertIn("about 10 min", self.run_pace("estimate", 5, 10, 20, "--model", "m"))

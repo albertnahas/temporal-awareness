@@ -24,6 +24,7 @@ STALE = DAY                 # `show` refreshes a table older than this
 OPEN = 1800                 # a job with no event for this long is finished
 MODEL_STALL, TOOL_STALL = 900, 7200   # longer gaps are sleep, not work
 MIN_ROW = 20                # samples a row needs
+START_WIDE = 1.25           # agents' ranges run narrow: measured on 70 requests, used until 10 are checked
 FAR = 10                    # a real time this many times off belongs to other work
 MIN_SCORED = 10             # checked estimates before they correct new ones
 
@@ -268,7 +269,7 @@ def record(tool, model):
 def correct(low, likely, high, done):
     """Shift and widen a range by how past ones missed."""
     if len(done) < MIN_SCORED:
-        return low, likely, high, False
+        return likely * (low / likely) ** START_WIDE, likely, likely * (high / likely) ** START_WIDE, False
     shift = min(4, max(.25, math.exp(quantile([math.log(e["real"] / e["likely"]) for e in done], .5))))
     need = []                                       # how far each real time sat outside, in range widths
     for e in done:

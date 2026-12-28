@@ -57,7 +57,7 @@ Then ask how long something will take. The first time, it reads your last 45 day
 
 1. **Measure.** Each request counts from when you send it to when the agent stops. Subagents that run at the same time count once. Time spent waiting for approvals, for your answers, on CI, on app builds or on a sleeping laptop is left out.
 2. **Look up.** The table groups requests by kind (question, edit, commit, pull request and so on) and by number of tool calls. Each row has the median, a high end and the number of samples. Rows with fewer than 20 samples are left out. With fewer than 20 requests in all, the agent gives no time and says why.
-3. **Check.** Each estimate is recorded and compared with what really happened. After 10 checked estimates, new ones are shifted and widened by how the past ones missed.
+3. **Check.** Each estimate is recorded and compared with what really happened. Until 10 are checked, ranges are widened a little, because the agent's own came out too narrow in my test. After that, new ones are shifted and widened by how your past ones missed.
 
 Claude Code and Codex have separate tables. Each model gets its own rows once it has 100 requests.
 
