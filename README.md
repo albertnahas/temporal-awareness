@@ -28,7 +28,8 @@ What that doesn't show:
 - In that test, dividing every plain guess by 3.3 did as well as the table. The gain comes from knowing your real pace. You'd have to measure that number first, and it will be different for you.
 - The accuracy test ran on Claude Code only. For Codex I ran the skill in a real session with made-up history. I haven't measured its accuracy, and I haven't seen the installed plugin and its hook run in a signed-in Codex.
 - It still leans high.
-- After the test I widened first ranges by a quarter, which would have caught 80% of those same requests. That isn't checked on new ones yet.
+
+After that test I widened first ranges by a quarter, then checked on 72 new requests from 30 other sessions of mine, again Opus 5.6. The real time was inside the range for **78%** of them, and the middle estimate was again typically off by 1.8 times. It was too high on 76%.
 
 ## Install
 
