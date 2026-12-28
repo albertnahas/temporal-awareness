@@ -48,7 +48,7 @@ def sessions(since):
 
 
 def events(path):
-    from pace import OUTSIDE
+    from pace import outside
     model, asked = None, set()
     try:
         f = open(path, errors="replace")
@@ -84,8 +84,8 @@ def events(path):
                 if what:
                     command = item.get("command") or ""
                     command = " ".join(map(str, command)) if isinstance(command, list) else str(command)
-                    e["calls"] = [(what, command)]
-                    e["gap"] = "wait" if OUTSIDE.search(command) else "tool"
+                    e["calls"], e["ran"] = [(what, command)], [command]
+                    e["gap"] = "wait" if outside(command) else "tool"
             yield e
 
 

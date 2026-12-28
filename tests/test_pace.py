@@ -105,6 +105,10 @@ class Measure(Case):
                      result(BASE + 1800, "c", permissionDecision={"decision": "accept", "source": "user_temporary"}), say(BASE + 1860)])
         self.assertEqual(self.minutes(), [4.0])
 
+    def test_sleep_written_into_a_file_is_work(self):
+        self.claude([ask(BASE, "p"), say(BASE + 60, "Bash", "cat > a.sh <<'E'\nsleep 30\nE\nsh -n a.sh"), result(BASE + 120), say(BASE + 180)])
+        self.assertEqual(self.minutes(), [3.0])
+
     def test_long_command_is_work(self):
         self.claude([ask(BASE, "p"), say(BASE + 60, "Bash", "npm test"), result(BASE + 1860), say(BASE + 1920)])
         self.assertEqual(self.minutes(), [32.0])
@@ -222,10 +226,10 @@ class Learning(Case):
             t = BASE + i * 5000
             rec += [ask(t, f"a{i}"), say(t + 10, "Bash", 'python3 "/x/pace.py" estimate 5 10 20', id=f"e{i}"), result(t + 11, f"e{i}")]
             if next_job:
-                rec += [say(t + 12), ask(t + 500, f"b{i}"), say(t + 500 + real_minutes * 60)]
+                rec += [say(t + 12), ask(t + 500, f"b{i}"), say(t + 510, "Bash", "ls", id=f"n{i}"), say(t + 500 + real_minutes * 60)]
             else:
-                rec += [say(t + 10 + real_minutes * 60)]
-            est.append({"t": t + 10.4, "tool": "claude", "model": "m", "low": 5, "likely": likely, "high": 20, "next": next_job, "real": None})
+                rec += [say(t + 12, "Bash", "ls", id=f"w{i}"), say(t + 11 + real_minutes * 60)]
+            est.append({"t": t + 10.9, "tool": "claude", "model": "m", "low": 5, "likely": likely, "high": 20, "next": next_job, "real": None})
         self.claude(rec)
         self.home.mkdir(exist_ok=True)
         (self.home / "estimates.jsonl").write_text("".join(json.dumps(e) + "\n" for e in est))
@@ -248,6 +252,30 @@ class Learning(Case):
         for _ in range(2):
             self.run_pace("update")
             self.assertEqual([json.loads(l)["real"] for l in path.read_text().splitlines()], [0, 2.0])
+
+    def test_unrelated_follow_ups_are_not_learned(self):
+        t = BASE
+        cmd = 'P=/x/pace.py\npython3 $P estimate 60 90 200 --next'
+        rec = []
+        for i, work in enumerate(([say(t + 520)], [say(t + 5520, "Bash", "ls", id="q"), say(t + 5530)])):
+            b = t + i * 5000                            # a chat reply, then ten seconds of other work
+            rec += [ask(b, f"a{i}"), say(b + 10, "Bash", cmd, id=f"e{i}"), result(b + 11, f"e{i}"), say(b + 12), ask(b + 500, f"b{i}"), *work]
+        self.claude(rec)
+        self.home.mkdir()
+        path = self.home / "estimates.jsonl"
+        path.write_text("".join(json.dumps({"t": t + i * 5000 + 10.9, "tool": "claude", "model": "m", "low": 60, "likely": 90,
+                                            "high": 200, "next": True, "real": None}) + "\n" for i in range(2)))
+        self.run_pace("update")
+        self.assertEqual([json.loads(l)["real"] for l in path.read_text().splitlines()], [None, 0])
+
+    def test_estimate_only_turn_is_not_learned(self):
+        self.seed(1)
+        t = BASE + 9000
+        path = self.home / "estimates.jsonl"
+        self.claude([ask(t, "x"), say(t + 10, "Bash", "python3 pace.py estimate 1 2 3", id="z"), result(t + 11, "z"), say(t + 100)], "s2")
+        path.write_text(json.dumps({"t": t + 10.9, "tool": "claude", "model": "m", "low": 1, "likely": 2, "high": 3, "next": False, "real": None}) + "\n")
+        self.run_pace("update")
+        self.assertEqual(json.loads(path.read_text())["real"], 0)
 
     def test_part_is_not_recorded(self):
         self.run_pace("estimate", 1, 2, 3, "--part")

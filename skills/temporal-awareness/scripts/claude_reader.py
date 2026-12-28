@@ -53,7 +53,7 @@ def text_of(content):
 
 
 def events(path, main):
-    from pace import OUTSIDE
+    from pace import outside
     used, prompt = {}, None
     for t, o in lines(path):
         if main and o.get("isSidechain"):
@@ -81,9 +81,10 @@ def events(path, main):
             asked = asked if isinstance(asked, dict) else {}
             if str(asked.get("source", "")).startswith("user") or asked.get("grantScope"):
                 e["gap"] = "wait"
+            e["ran"] = [used.get(b.get("tool_use_id"), ("", ""))[1] for b in results]
             for b in results:
                 name, arg = used.get(b.get("tool_use_id"), ("", ""))
-                if name in ASKS | WAITS or OUTSIDE.search(arg):
+                if name in ASKS | WAITS or outside(arg):
                     e["gap"] = "wait"
         else:
             e["gap"] = "wait"

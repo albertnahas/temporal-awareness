@@ -14,7 +14,7 @@ import claude_reader, codex_reader
 
 READERS = {"claude": claude_reader, "codex": codex_reader}
 HOME = Path(os.environ.get("TEMPORAL_AWARENESS_HOME") or Path.home() / ".temporal-awareness")
-VERSION = 2                 # of the cache layout; a new one rebuilds it
+VERSION = 3                 # of the cache layout; a new one rebuilds it
 DAY = 86400
 SCAN_DAYS = 45              # sessions read
 KEEP_DAYS = 90              # measurements kept, also after the agent deletes the session
@@ -24,6 +24,7 @@ STALE = DAY                 # `show` refreshes a table older than this
 OPEN = 1800                 # a job with no event for this long is finished
 MODEL_STALL, TOOL_STALL = 900, 7200   # longer gaps are sleep, not work
 MIN_ROW = 20                # samples a row needs
+FAR = 10                    # a real time this many times off belongs to other work
 MIN_SCORED = 10             # checked estimates before they correct new ones
 
 SIZES = [(0, "0"), (5, "1-5"), (20, "6-20"), (60, "21-60"), (150, "61-150"), (math.inf, "151+")]
@@ -31,7 +32,7 @@ KINDS = {"answer": "only replies, no tool use", "look": "reads files or runs che
          "web": "web research, changes nothing", "edit": "changes files, no git commit",
          "commit": "changes files and commits or pushes", "pr": "opens or merges a pull request"}
 OUTSIDE = re.compile(r"(?:^|[\s;&|(\"'])sleep\s+\d{2,}|gh run watch|gh pr checks.*--watch|eas build|notarytool|altool", re.I)
-ESTIMATE = re.compile(r"pace\.py\S*\s+estimate\s")
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1.*?\n\s*\2\b", re.S)
 
 
 # ---- measuring -------------------------------------------------------------------------------
@@ -58,15 +59,25 @@ def union(spans, start=-math.inf, end=math.inf):
     return total
 
 
+def outside(command):
+    """Does this command wait on something else? Text it writes into files doesn't count."""
+    return bool(OUTSIDE.search(HEREDOC.sub("", command)))
+
+
+def is_estimate(command):
+    return "pace.py" in command and re.search(r"\bestimate\b", command)
+
+
 def kind_of(calls):
-    text = "\n".join(c[1] for c in calls)
+    raw = "\n".join(c[1] for c in calls)
+    text = "\n".join(HEREDOC.sub("", c[1]) for c in calls)
     if not calls:
         return "answer"
     if re.search(r"gh pr (create|merge)", text):
         return "pr"
     if re.search(r"git (-C \S+ )?(commit|push)", text):
         return "commit"
-    if any(c[0] == "edit" for c in calls) or re.search(r"<<|sed -i", text):
+    if any(c[0] == "edit" for c in calls) or re.search(r"<<|sed -i", raw):
         return "edit"
     return "web" if any(c[0] == "web" for c in calls) else "look"
 
@@ -101,12 +112,14 @@ def measure(session, now):
         if j["bad"] or not model or j["busy"] <= 0:
             continue
         rows.append([round(j["t"], 3), model, kind_of(calls), len(calls), round(j["busy"] / 60, 3), int(session["headless"])])
-        for e in j["events"]:
-            if any(ESTIMATE.search(c[1]) for c in e.get("calls", ())):
-                marks.append([round(e["t"], 3), i, round(union(spans, e["t"], j["end"]) / 60, 3)])
-    # work that starts with the next request: that job's time, if it finished normally
-    done = {i: [round(j["t"], 3), round(j["busy"] / 60, 3)] for i, j in enumerate(jobs) if not j["bad"]}
-    return rows, [[t, [done[i][0], here], done.get(i + 1)] for t, i, here in marks], is_open
+        for k, e in enumerate(j["events"]):
+            if any(is_estimate(c) for c in e.get("ran", ())):
+                after = any(x.get("calls") for x in j["events"][k + 1:])
+                marks.append([round(e["t"], 3), i, round(union(spans, e["t"], j["end"]) / 60, 3) if after else 0])
+        j["worked"] = bool(calls)
+    # work that starts with the next request: that job's time, if it finished normally and did something
+    done = {i: [round(j["t"], 3), round(j["busy"] / 60, 3)] for i, j in enumerate(jobs) if j.get("worked")}
+    return rows, [[t, [done[i][0], here], done.get(i + 1)] for t, i, here in marks if i in done], is_open
 
 
 # ---- storage ---------------------------------------------------------------------------------
@@ -231,12 +244,13 @@ def score(marks, now):
             i = bisect.bisect(times, e["t"])
             near = min(marks[max(0, i - 1):i + 1], key=lambda m: abs(m[0] - e["t"]))
             job = near[2] if e["next"] else near[1]
-            if job and abs(near[0] - e["t"]) <= 60:     # the call is logged just before or after it runs
+            if job and abs(near[0] - e["t"]) <= 5:      # its own command, which finished just after
                 jobs.setdefault(job[0], []).append((e, job[1]))
     for found in jobs.values():
         whole = max(found, key=lambda x: x[0]["likely"])
-        for e, real in found:
-            e["real"] = real if e is whole[0] else 0    # 0: only a part of the job, never learned from
+        for e, real in found:                           # 0: a part, or clearly some other job; never learned from
+            fits = e is whole[0] and e["likely"] / FAR <= real <= e["likely"] * FAR
+            e["real"] = real if fits else 0
     if est or (HOME / "estimates.jsonl").exists():
         tmp = HOME / f".estimates.{os.getpid()}"
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:

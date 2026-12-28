@@ -26,7 +26,7 @@ What that doesn't show:
 
 - It's one person, one computer and one model. Yours will differ.
 - In that test, dividing every plain guess by 3.3 did as well as the table. The gain comes from knowing your real pace. You'd have to measure that number first, and it will be different for you.
-- The accuracy test ran on Claude Code only. Codex works in a real session, but I haven't measured how accurate it is there.
+- The accuracy test ran on Claude Code only. For Codex I ran the skill in a real session with made-up history. I haven't measured its accuracy, and I haven't seen the installed plugin and its hook run in a signed-in Codex.
 - It still leans high.
 
 ## Install
@@ -47,7 +47,9 @@ codex plugin marketplace add albertnahas/temporal-awareness
 codex plugin add temporal-awareness@temporal-awareness
 ```
 
-Codex asks you to trust the plugin's hook. It adds one line at session start, because Codex didn't reach for the skill without it in my test. Claude Code did, so it gets no hook. Codex may also ask before it writes to `~/.temporal-awareness`, since that's outside your project.
+Codex asks you to trust the plugin's hook. It adds one line at session start, because Codex didn't reach for the skill without that line in my one test. Claude Code did, in 5 of 5 sessions that asked for a time or a date, so it gets no hook. Codex may also ask before it writes to `~/.temporal-awareness`, since that's outside your project.
+
+Your agent may ask before it runs the script. If you say no, it's told to give no time.
 
 Then ask how long something will take. The first time, it reads your last 45 days of sessions. That took 40 seconds for 1,350 sessions (7.5 GB). Later updates took about 4 seconds.
 
@@ -81,7 +83,7 @@ To delete it all: `rm -r ~/.temporal-awareness`
 ## Limits
 
 - Keeps 90 days, at most 10,000 requests and 200 estimates. The oldest go first.
-- A request is scored once you send the next one, or after 30 quiet minutes. Work spread over several requests isn't scored.
+- A request is scored once you send the next one, or after 30 quiet minutes. Agents are told to leave work spread over several requests unrecorded. If your next request is unrelated work, the estimate can be checked against that instead. Results 10 times off are ignored, and the correction follows the middle of all checks, so one bad match doesn't move it.
 - Neither tool promises to keep its session format. If one changes, only that tool's reader file needs fixing.
 - A command that mixes real work with a long `sleep` counts as waiting.
 
