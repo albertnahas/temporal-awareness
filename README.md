@@ -14,7 +14,7 @@ That's a real answer from a small test project. The work then took 19 seconds.
 
 ## Does it help?
 
-I tested it on 72 of my own past requests to Claude Code, from 32 sessions that weren't in the table. Opus 5.6 saw only the request and gave a range. Two of the 72 were only replies, so the numbers cover the other 70.
+I tested it on 72 of my own past requests to Claude Code, from 32 sessions that weren't in the table. Opus 5.6 saw the request and the end of its previous reply, not the project, and gave a range. Two of the 72 were only replies, so the numbers cover the other 70.
 
 | | Opus 5.6 alone | With the pace table |
 |---|---|---|
