@@ -47,7 +47,7 @@ def sessions(since):
                "sig": [round(st.st_mtime, 2), st.st_size, len(subs), sum(s.st_size for _, s in subs)]}
 
 
-def events(path):
+def events(path, subs=False):
     from pace import outside
     model, asked = None, set()
     try:
@@ -72,8 +72,11 @@ def events(path):
                 e.update(gap="wait", request=True)
             elif kind == "turn_aborted":
                 e.update(gap="wait", abort=True)
-            elif kind == "function_call" and "request_user_input" in str(p.get("name")):
-                asked.add(p.get("call_id"))
+            elif kind in ("function_call", "custom_tool_call"):
+                e["pending"] = True
+                name = str(p.get("name"))
+                if "request_user_input" in name or (subs and name.startswith("wait")):  # subagents have their own times
+                    asked.add(p.get("call_id"))
             elif kind in ("function_call_output", "custom_tool_call_output"):
                 e["gap"] = "wait" if p.get("call_id") in asked else "tool"
             elif kind == "item_completed" and isinstance(p.get("item"), dict):
@@ -83,7 +86,9 @@ def events(path):
                     what = "web"
                 if what:
                     command = item.get("command") or ""
-                    command = " ".join(map(str, command)) if isinstance(command, list) else str(command)
+                    if isinstance(command, list):           # ["bash", "-lc", "the command"]
+                        command = command[-1:] if len(command) == 3 and command[1] in ("-c", "-lc") else command
+                        command = " ".join(map(str, command))
                     e["calls"], e["ran"] = [(what, command)], [command]
                     e["gap"] = "wait" if outside(command) else "tool"
             yield e
@@ -91,5 +96,5 @@ def events(path):
 
 def read(ref):
     from pace import intervals
-    return {"events": list(events(ref["path"])), "sub": [s for p in ref["subs"] for s in intervals(events(p))],
+    return {"events": list(events(ref["path"], bool(ref["subs"]))), "sub": [s for p in ref["subs"] for s in intervals(events(p))],
             "headless": ref["source"] == "exec"}

@@ -20,7 +20,7 @@ I tested it on 72 of my own past requests to Claude Code, from 32 sessions that 
 |---|---|---|
 | Middle estimate, typically off by | 3.5 times | **1.8 times** |
 | Estimate was too high | 90% of requests | 67% |
-| Real time was inside its range | 37% of requests | **71%** (the target is 80%) |
+| Real time was inside its range | 37% of requests | **70%** (the target is 80%) |
 
 What that doesn't show:
 
@@ -28,6 +28,7 @@ What that doesn't show:
 - In that test, dividing every plain guess by 3.3 did as well as the table. The gain comes from knowing your real pace. You'd have to measure that number first, and it will be different for you.
 - The accuracy test ran on Claude Code only. For Codex I ran the skill in a real session with made-up history. I haven't measured its accuracy, and I haven't seen the installed plugin and its hook run in a signed-in Codex.
 - It still leans high.
+- After the test I widened first ranges by a quarter, which would have caught 80% of those same requests. That isn't checked on new ones yet.
 
 ## Install
 
@@ -83,7 +84,7 @@ To delete it all: `rm -r ~/.temporal-awareness`
 ## Limits
 
 - Keeps 90 days, at most 10,000 requests and 200 estimates. The oldest go first.
-- A request is scored once you send the next one, or after 30 quiet minutes. Agents are told to leave work spread over several requests unrecorded. If your next request is unrelated work, the estimate can be checked against that instead. Results 10 times off are ignored, and the correction follows the middle of all checks, so one bad match doesn't move it.
+- A request is scored once you send the next one, or after 30 quiet minutes. Agents are told to leave work spread over several requests unrecorded. If your next request is unrelated work, the estimate can be checked against that instead. In that case results more than 10 times off are ignored, and the correction follows the middle of all checks, so one bad match hardly moves it.
 - Neither tool promises to keep its session format. If one changes, only that tool's reader file needs fixing.
 - A command that mixes real work with a long `sleep` counts as waiting.
 

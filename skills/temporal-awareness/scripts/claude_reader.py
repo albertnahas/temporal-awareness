@@ -4,9 +4,10 @@ from pathlib import Path
 
 ASKS = {"AskUserQuestion", "ExitPlanMode", "EnterPlanMode"}
 WAITS = {"Monitor", "ScheduleWakeup"}
+SUBAGENT = {"Agent", "Task"}
 CLASS = {"Edit": "edit", "Write": "edit", "NotebookEdit": "edit", "WebSearch": "web", "WebFetch": "web"}
 NOT_A_REQUEST = {"task-notification", "plugin", "auto-continuation", "channel"}
-CONTROL = ("<command-", "<local-command", "<bash-", "Caveat:")
+CONTROL = ("<command-name>", "<local-command", "<bash-", "Caveat:")
 
 
 def root():
@@ -52,7 +53,7 @@ def text_of(content):
     return "\n".join(b.get("text") or "" for b in content if b.get("type") == "text")
 
 
-def events(path, main):
+def events(path, main, subs=False):
     from pace import outside
     used, prompt = {}, None
     for t, o in lines(path):
@@ -75,6 +76,7 @@ def events(path, main):
                     used[b.get("id")] = (name, arg)
             if calls:
                 e["calls"] = calls
+                e["pending"] = True
         elif results:
             e["gap"] = "tool"
             asked = o.get("permissionDecision")
@@ -84,7 +86,7 @@ def events(path, main):
             e["ran"] = [used.get(b.get("tool_use_id"), ("", ""))[1] for b in results]
             for b in results:
                 name, arg = used.get(b.get("tool_use_id"), ("", ""))
-                if name in ASKS | WAITS or outside(arg):
+                if name in ASKS | WAITS or outside(arg) or (subs and name in SUBAGENT):    # subagents have their own times
                     e["gap"] = "wait"
         else:
             e["gap"] = "wait"
@@ -102,6 +104,6 @@ def events(path, main):
 
 def read(ref):
     from pace import intervals
-    main = list(events(ref["path"], True))
+    main = list(events(ref["path"], True, bool(ref["subs"])))
     return {"events": main, "sub": [s for p in ref["subs"] for s in intervals(events(p, False))],
             "headless": any(str(e["entry"] or "").startswith("sdk-") for e in main[:20])}

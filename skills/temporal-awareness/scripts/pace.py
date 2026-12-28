@@ -5,7 +5,7 @@ Knows nothing about any one agent. Each reader (claude_reader, codex_reader) tur
 files into plain events; everything here works on those. Saves numbers, general categories
 and model names only. No network.
 """
-import argparse, bisect, contextlib, hashlib, json, math, os, re, sys, time
+import argparse, contextlib, hashlib, json, math, os, re, sys, time
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -14,7 +14,7 @@ import claude_reader, codex_reader
 
 READERS = {"claude": claude_reader, "codex": codex_reader}
 HOME = Path(os.environ.get("TEMPORAL_AWARENESS_HOME") or Path.home() / ".temporal-awareness")
-VERSION = 3                 # of the cache layout; a new one rebuilds it
+VERSION = 4                 # of the cache layout; a new one rebuilds it
 DAY = 86400
 SCAN_DAYS = 45              # sessions read
 KEEP_DAYS = 90              # measurements kept, also after the agent deletes the session
@@ -25,14 +25,16 @@ OPEN = 1800                 # a job with no event for this long is finished
 MODEL_STALL, TOOL_STALL = 900, 7200   # longer gaps are sleep, not work
 MIN_ROW = 20                # samples a row needs
 START_WIDE = 1.25           # agents' ranges run narrow: measured on 70 requests, used until 10 are checked
-FAR = 10                    # a real time this many times off belongs to other work
+FAR = 10                    # misses count up to this many times off; after a go-ahead, beyond it is other work
 MIN_SCORED = 10             # checked estimates before they correct new ones
 
 SIZES = [(0, "0"), (5, "1-5"), (20, "6-20"), (60, "21-60"), (150, "61-150"), (math.inf, "151+")]
 KINDS = {"answer": "only replies, no tool use", "look": "reads files or runs checks, changes nothing",
          "web": "web research, changes nothing", "edit": "changes files, no git commit",
          "commit": "changes files and commits or pushes", "pr": "opens or merges a pull request"}
-OUTSIDE = re.compile(r"(?:^|[\s;&|(\"'])sleep\s+\d{2,}|gh run watch|gh pr checks.*--watch|eas build|notarytool|altool", re.I)
+OUTSIDE = re.compile(r"(?:^|[\s;&|(\"'])sleep\s+(?:\d{2,}|[\d.]+[mh])\b|\b(?:until|while)\b.*\bdo\b.*\bsleep\b"
+                     r"|gh run watch|gh pr checks.*--watch|(?:^|[;&|(]\s*|npx\s+)eas build|\b(?:notarytool|altool)\b", re.I | re.M)
+GIT = re.compile(r"(?:^|[;&|(]\s*)git(?:\s+-[cC]\s+\S+|\s+--\S+)*\s+(?:commit|push)\b", re.M)
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1.*?\n\s*\2\b", re.S)
 
 
@@ -69,6 +71,9 @@ def is_estimate(command):
     return "pace.py" in command and re.search(r"\bestimate\b", command)
 
 
+NUMBERS = re.compile(r"\bestimate\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)")
+
+
 def kind_of(calls):
     raw = "\n".join(c[1] for c in calls)
     text = "\n".join(HEREDOC.sub("", c[1]) for c in calls)
@@ -76,7 +81,7 @@ def kind_of(calls):
         return "answer"
     if re.search(r"gh pr (create|merge)", text):
         return "pr"
-    if re.search(r"git (-C \S+ )?(commit|push)", text):
+    if GIT.search(text):
         return "commit"
     if any(c[0] == "edit" for c in calls) or re.search(r"<<|sed -i", raw):
         return "edit"
@@ -101,7 +106,8 @@ def measure(session, now):
     last = max((e["t"] for e in session["events"]), default=0)
     for a, b in session["sub"]:
         last = max(last, b)
-    is_open = bool(jobs) and now - last < OPEN
+    pending = bool(jobs) and jobs[-1]["events"][-1].get("pending")      # a command is still running
+    is_open = bool(jobs) and now - last < (TOOL_STALL if pending else OPEN)
     if is_open:
         jobs.pop()
     rows, marks = [], []
@@ -114,13 +120,15 @@ def measure(session, now):
             continue
         rows.append([round(j["t"], 3), model, kind_of(calls), len(calls), round(j["busy"] / 60, 3), int(session["headless"])])
         for k, e in enumerate(j["events"]):
-            if any(is_estimate(c) for c in e.get("ran", ())):
+            ran = [c for c in e.get("ran", ()) if is_estimate(c)]
+            if ran:
+                said = [[float(x) for x in m] for c in ran for m in NUMBERS.findall(c)]
                 after = any(x.get("calls") for x in j["events"][k + 1:])
-                marks.append([round(e["t"], 3), i, round(union(spans, e["t"], j["end"]) / 60, 3) if after else 0])
+                marks.append([round(e["t"], 3), i, round(union(spans, e["t"], j["end"]) / 60, 3) if after else 0, said])
         j["worked"] = bool(calls)
     # work that starts with the next request: that job's time, if it finished normally and did something
     done = {i: [round(j["t"], 3), round(j["busy"] / 60, 3)] for i, j in enumerate(jobs) if j.get("worked")}
-    return rows, [[t, [done[i][0], here], done.get(i + 1)] for t, i, here in marks if i in done], is_open
+    return rows, [[t, [done[i][0], here], done.get(i + 1), said] for t, i, here, said in marks if i in done], is_open
 
 
 # ---- storage ---------------------------------------------------------------------------------
@@ -157,7 +165,7 @@ def update():
     now, read = time.time(), 0
     cache = load("cache.json", {})
     old = cache.get("files", {}) if cache.get("v") == VERSION else {}
-    files = {}
+    files, failed = {}, 0
     for tool, reader in READERS.items():
         for ref in reader.sessions(now - SCAN_DAYS * DAY):
             key = hashlib.sha256(f"{tool}:{ref['id']}".encode()).hexdigest()[:16]
@@ -165,7 +173,11 @@ def update():
             if hit and hit["sig"] == ref["sig"] and not hit["open"]:
                 files[key] = hit
                 continue
-            rows, marks, is_open = measure(reader.read(ref), now)
+            try:
+                rows, marks, is_open = measure(reader.read(ref), now)
+            except Exception:                       # one odd session must not stop the rest
+                failed += 1
+                continue
             files[key] = {"sig": ref["sig"], "tool": tool, "open": is_open, "jobs": rows, "marks": marks}
             read += 1
     for key, f in old.items():                      # the agent deleted the session; keep its numbers
@@ -185,7 +197,7 @@ def update():
                 seen.add((*j[:2],))
                 jobs.append([f["tool"], *j])
     save("pace.json", {"v": VERSION, "built": round(now), "tools": build(jobs)})
-    return {"read": read, "sessions": len(files), "jobs": len(jobs)}
+    return {"read": read, "sessions": len(files), "jobs": len(jobs), "failed": failed}
 
 
 # ---- the table -------------------------------------------------------------------------------
@@ -238,20 +250,21 @@ def score(marks, now):
     """Match each estimate to its own command in a session (by time) and fill in the real minutes."""
     est = [e for e in read_estimates() if e["t"] >= now - KEEP_DAYS * DAY][-MAX_ESTIMATES:]
     marks.sort(key=lambda m: m[0])
-    times = [m[0] for m in marks]
     jobs = {}
     for e in est:
-        if e["real"] is None and marks:
-            i = bisect.bisect(times, e["t"])
-            near = min(marks[max(0, i - 1):i + 1], key=lambda m: abs(m[0] - e["t"]))
+        # its own command: same numbers, where they can be read, and finished just after
+        own = [m for m in marks if abs(m[0] - e["t"]) <= 5 and (not m[3] or [e["low"], e["likely"], e["high"]] in m[3])]
+        if e["real"] is None and own:
+            near = min(own, key=lambda m: abs(m[0] - e["t"]))
             job = near[2] if e["next"] else near[1]
-            if job and abs(near[0] - e["t"]) <= 5:      # its own command, which finished just after
+            if job:
                 jobs.setdefault(job[0], []).append((e, job[1]))
     for found in jobs.values():
         whole = max(found, key=lambda x: x[0]["likely"])
         for e, real in found:                           # 0: a part, or clearly some other job; never learned from
-            fits = e is whole[0] and e["likely"] / FAR <= real <= e["likely"] * FAR
-            e["real"] = real if fits else 0
+            near = min(max(real, e["likely"] / FAR), e["likely"] * FAR)
+            other_job = e["next"] and near != real
+            e["real"] = near if e is whole[0] and real and not other_job else 0
     if est or (HOME / "estimates.jsonl").exists():
         tmp = HOME / f".estimates.{os.getpid()}"
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
@@ -270,7 +283,7 @@ def correct(low, likely, high, done):
     """Shift and widen a range by how past ones missed."""
     if len(done) < MIN_SCORED:
         return likely * (low / likely) ** START_WIDE, likely, likely * (high / likely) ** START_WIDE, False
-    shift = min(4, max(.25, math.exp(quantile([math.log(e["real"] / e["likely"]) for e in done], .5))))
+    shift = math.exp(quantile([math.log(e["real"] / e["likely"]) for e in done], .5))
     need = []                                       # how far each real time sat outside, in range widths
     for e in done:
         off = math.log(e["real"] / (e["likely"] * shift))
@@ -406,13 +419,16 @@ def main():
             s.add_argument("state", nargs="?", choices=("on", "off"))
     a = p.parse_args()
     if getattr(a, "model", None) is not None:
+        if not re.fullmatch(r"[\w.:@\[\]-]{0,80}", a.model):
+            sys.exit("--model takes a model id, such as claude-opus-5-6.")
         a.tool = a.tool or tool_of(a.model)
     if a.cmd == "update":
         start, done = time.time(), refresh(force=True)
         if not done:
             sys.exit(1)
         print(f"Pace table updated in {time.time() - start:.0f} sec: read {done['read']} new or changed sessions, "
-              f"{done['jobs']} requests measured in {done['sessions']} sessions.")
+              f"{done['jobs']} requests measured in {done['sessions']} sessions."
+              + (f" Couldn't read {done['failed']} sessions; their format may have changed." if done["failed"] else ""))
     else:
         a.fn(a)
 

@@ -159,6 +159,41 @@ class Measure(Case):
         self.assertEqual(self.minutes(), [1.0])
 
 
+    def test_running_command_keeps_the_job_open(self):
+        now = time.time()
+        self.claude([ask(now - 3000, "p"), say(now - 2940, "Bash", "make all")])
+        self.assertEqual(self.jobs(), [])
+
+    def test_approval_inside_a_subagent_is_left_out(self):
+        self.claude([ask(BASE, "p"), say(BASE + 60, "Agent"), result(BASE + 3720), say(BASE + 3780)])
+        self.claude([ask(BASE + 60, "p", isSidechain=True), say(BASE + 90, "Bash", "make", isSidechain=True),
+                     result(BASE + 3690, permissionDecision={"source": "user_temporary"}), say(BASE + 3720)], sub="x")
+        self.assertEqual(self.minutes(), [3.0])
+
+    def test_custom_command_is_a_request(self):
+        self.claude([ask(BASE, "p"), say(BASE + 60), ask(BASE + 100, "c", "<command-name>/compact</command-name>"),
+                     ask(BASE + 200, "q", "<command-message>ship</command-message>"), say(BASE + 320)])
+        self.assertEqual(self.minutes(), [1.0, 2.0])
+
+    def test_odd_session_does_not_stop_the_rest(self):
+        self.claude([ask(BASE, "p"), say(BASE + 60)])
+        odd = say(BASE + 60, "Bash")
+        odd["message"]["content"][0]["input"] = "text"
+        self.claude([ask(BASE + 5, "p"), odd], "s2")
+        self.assertIn("1 requests measured in 1 sessions. Couldn't read 1", self.run_pace("update"))
+
+    def test_waiting_and_kinds(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        from pace import kind_of, outside
+        for c in ("sleep 30", "sleep 5m", "until curl x; do sleep 5; done", "gh run watch 3", "cd a && eas build -p ios", "xcrun altool --x"):
+            self.assertTrue(outside(c), c)
+        for c in ("cd portaltools && npm test", "git log --grep 'eas build'", "sleep 2", "npm test"):
+            self.assertFalse(outside(c), c)
+        for c, kind in (("git -c user.name=x commit -m y", "commit"), ("cd a && git -C b push", "commit"),
+                        ("grep -r 'git push' docs", "look"), ("gh pr create", "pr"), ("cat > a <<E\nx\nE", "edit")):
+            self.assertEqual(kind_of([("other", c)]), kind, c)
+
+
 class Codex(Case):
     def test_turns_waits_and_kinds(self):
         self.codex([{"timestamp": iso(BASE), "type": "turn_context", "payload": {"model": "gpt-6.3-astra"}},
@@ -247,7 +282,9 @@ class Learning(Case):
         self.seed(1)
         path = self.home / "estimates.jsonl"
         whole = json.loads(path.read_text())
-        part = {**whole, "t": whole["t"] + .1, "likely": 6, "real": None}
+        part = {**whole, "low": 3, "likely": 6, "high": 9, "real": None}
+        session = next((self.dir / "claude/projects").rglob("s1.jsonl"))
+        session.write_text(session.read_text().replace("estimate 5 10 20", "estimate 5 10 20; python3 pace.py estimate 3 6 9"))
         path.write_text(json.dumps(part) + "\n" + json.dumps({**whole, "real": None}) + "\n")
         for _ in range(2):
             self.run_pace("update")
@@ -276,6 +313,26 @@ class Learning(Case):
         path.write_text(json.dumps({"t": t + 10.9, "tool": "claude", "model": "m", "low": 1, "likely": 2, "high": 3, "next": False, "real": None}) + "\n")
         self.run_pace("update")
         self.assertEqual(json.loads(path.read_text())["real"], 0)
+
+    def test_far_too_high_guesses_are_learned(self):
+        self.seed(12, likely=10, real_minutes=.5)
+        self.assertIn("about 60 sec", self.run_pace("estimate", 5, 10, 20, "--model", "m"))
+
+    def test_parallel_sessions_keep_their_own(self):
+        rows = []
+        for name, numbers, off, minutes in (("s1", (5, 10, 20), 0, 8), ("s2", (1, 2, 4), 3, 3)):
+            t = BASE + off
+            self.claude([ask(t, name), say(t + 10, "Bash", "python3 pace.py estimate %d %d %d" % numbers, id="e"), result(t + 11, "e"),
+                         say(t + 12, "Bash", "ls", id="w"), say(t + 11 + minutes * 60)], name)
+            rows.append(dict(zip(("low", "likely", "high"), numbers), t=t + 10.9, tool="claude", model="m", next=False, real=None))
+        self.home.mkdir()
+        path = self.home / "estimates.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        self.run_pace("update")
+        self.assertEqual([json.loads(l)["real"] for l in path.read_text().splitlines()], [8.0, 3.0])
+
+    def test_model_takes_only_an_id(self):
+        self.assertIn("takes a model id", self.run_pace("estimate", 1, 2, 3, "--model", SECRET + " /Users/x", ok=False))
 
     def test_part_is_not_recorded(self):
         self.run_pace("estimate", 1, 2, 3, "--part")
