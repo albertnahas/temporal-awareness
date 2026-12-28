@@ -1,0 +1,15 @@
+{
+  "name": "temporal-awareness",
+  "description": "Temporal awareness for coding agents.",
+  "owner": {
+    "name": "Albert Nahas",
+    "url": "https://github.com/albertnahas"
+  },
+  "plugins": [
+    {
+      "name": "temporal-awareness",
+      "source": "./",
+      "description": "Temporal awareness for coding agents: time estimates from the agent's own measured pace on your computer, not from human guesses."
+    }
+  ]
+}

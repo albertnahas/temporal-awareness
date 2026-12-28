@@ -1,0 +1,19 @@
+{
+  "name": "temporal-awareness",
+  "version": "0.1.0",
+  "description": "Temporal awareness for coding agents: time estimates from the agent's own measured pace on your computer, not from human guesses.",
+  "author": {
+    "name": "Albert Nahas",
+    "url": "https://github.com/albertnahas"
+  },
+  "homepage": "https://github.com/albertnahas/temporal-awareness",
+  "repository": "https://github.com/albertnahas/temporal-awareness",
+  "license": "MIT",
+  "keywords": [
+    "time-estimates",
+    "estimation",
+    "agents",
+    "claude-code",
+    "codex"
+  ]
+}

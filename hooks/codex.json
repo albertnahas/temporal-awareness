@@ -1,0 +1,16 @@
+{
+  "description": "One line at session start that points to the temporal-awareness skill. Never scans anything.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${PLUGIN_ROOT}/skills/temporal-awareness/scripts/pace.py\" hook",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
